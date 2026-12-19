@@ -1,9 +1,9 @@
 import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 
-const NavigationRouter = findByPropsLazy("transitionTo", "transitionToGuild");
+const ChannelRouter = findByPropsLazy("transitionToChannel", "transitionToGuild");
 const ChannelStore = findByPropsLazy("getChannel", "getDMFromUserId");
-const FluxDispatcher = findByPropsLazy("dispatch", "subscribe");
+const ChannelActions = findByPropsLazy("selectChannel");
 
 let lastJumpAt = 0;
 
@@ -45,6 +45,33 @@ function isInVoicePopout(target: HTMLElement): boolean {
     );
 }
 
+function navigateWithoutJoin(guildId: string, channelId: string) {
+    try {
+        if (typeof ChannelRouter?.transitionToChannel === "function") {
+            ChannelRouter.transitionToChannel(channelId);
+            return;
+        }
+    } catch {}
+
+    try {
+        if (typeof ChannelRouter?.transitionToGuild === "function") {
+            ChannelRouter.transitionToGuild(guildId, channelId);
+            return;
+        }
+    } catch {}
+
+    try {
+        if (typeof ChannelActions?.selectChannel === "function") {
+            ChannelActions.selectChannel({ guildId, channelId });
+            return;
+        }
+    } catch {}
+
+    const targetPath = `/channels/${guildId}/${channelId}`;
+    window.history.pushState({}, "", targetPath);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 function handleCapture(e: Event) {
     const target = e.target as HTMLElement | null;
     if (!target || !isInVoicePopout(target)) return;
@@ -65,13 +92,7 @@ function handleCapture(e: Event) {
     e.stopPropagation();
     e.stopImmediatePropagation();
 
-    const targetPath = `/channels/${info.guildId}/${info.channelId}`;
-    try {
-        NavigationRouter?.transitionTo?.(targetPath);
-    } catch {
-        window.history.pushState({}, "", targetPath);
-        window.dispatchEvent(new PopStateEvent("popstate"));
-    }
+    navigateWithoutJoin(info.guildId, info.channelId);
 }
 
 export default definePlugin({
@@ -82,7 +103,6 @@ export default definePlugin({
         document.addEventListener("pointerdown", handleCapture, true);
         document.addEventListener("mousedown", handleCapture, true);
         document.addEventListener("click", handleCapture, true);
-        void FluxDispatcher;
     },
     stop() {
         document.removeEventListener("pointerdown", handleCapture, true);
