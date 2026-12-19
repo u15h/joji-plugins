@@ -4,23 +4,22 @@ import { findByPropsLazy } from "@webpack";
 
 const ChannelStore = findByPropsLazy("getChannel", "getDMFromUserId");
 const SelectedChannelStore = findByPropsLazy("getVoiceChannelId");
+const NavigationRouter = findByPropsLazy("transitionTo", "transitionToGuild");
 const FluxDispatcher = findByPropsLazy("dispatch", "subscribe");
-const NavigationUtils = findByPropsLazy("transitionTo", "transitionToGuild");
 
 const settings = definePluginSettings({
-    enabledJump: {
+    jumpOnPopoutClick: {
         type: OptionType.BOOLEAN,
-        description: "Jump to the server/channel on click from the voice popout without joining",
+        description: "Jump to the voice channel/server on click without joining",
         default: true
     }
 });
 
-let lastBlockedAt = 0;
-let blockedChannelId: string | null = null;
+let pendingJump: { channelId: string; guildId: string; at: number; } | null = null;
 
-function resolveChannelFromFiber(el: HTMLElement | null): { guildId: string; channelId: string; } | null {
+function findChannelIds(el: HTMLElement | null): { guildId: string; channelId: string; } | null {
     let cur: HTMLElement | null = el;
-    for (let i = 0; i < 14 && cur; i++) {
+    for (let i = 0; i < 16 && cur; i++) {
         const attrId = cur.getAttribute?.("data-channel-id") || cur.dataset?.channelId;
         if (attrId) {
             const ch = ChannelStore?.getChannel?.(attrId);
@@ -30,7 +29,7 @@ function resolveChannelFromFiber(el: HTMLElement | null): { guildId: string; cha
         const key = Object.keys(cur).find(k => k.startsWith("__reactFiber$") || k.startsWith("__reactProps$"));
         if (key) {
             let fiber: any = (cur as any)[key];
-            for (let d = 0; d < 18 && fiber; d++) {
+            for (let d = 0; d < 20 && fiber; d++) {
                 const p = fiber.memoizedProps ?? fiber.pendingProps ?? fiber;
                 const ch = p?.channel ?? p?.voiceChannel;
                 if (ch?.id) {
@@ -49,29 +48,27 @@ function resolveChannelFromFiber(el: HTMLElement | null): { guildId: string; cha
     return null;
 }
 
-function isVoicePopoutTarget(target: HTMLElement): boolean {
+function isPopoutClick(target: HTMLElement): boolean {
     if (target.closest('button[aria-label*="Join" i], button[aria-label*="Disconnect" i], [class*="joinButton"]')) {
         return false;
     }
     return Boolean(
-        target.closest(
-            '[class*="popout"], [class*="tooltip"], [class*="voicePopout"], [class*="VoicePopout"], [class*="rtcConnection"]'
-        )
+        target.closest('[class*="popout"], [class*="tooltip"], [class*="voicePopout"], [class*="VoicePopout"]')
     );
 }
 
-function navigateToChannel(guildId: string, channelId: string) {
+function goToChannel(guildId: string, channelId: string) {
     const path = `/channels/${guildId}/${channelId}`;
     try {
-        if (typeof NavigationUtils?.transitionTo === "function") {
-            NavigationUtils.transitionTo(path);
+        if (typeof NavigationRouter?.transitionTo === "function") {
+            NavigationRouter.transitionTo(path);
             return;
         }
     } catch {}
 
     try {
-        if (typeof NavigationUtils?.transitionToGuild === "function" && guildId !== "@me") {
-            NavigationUtils.transitionToGuild(guildId, channelId);
+        if (typeof NavigationRouter?.transitionToGuild === "function" && guildId !== "@me") {
+            NavigationRouter.transitionToGuild(guildId, channelId);
             return;
         }
     } catch {}
@@ -80,72 +77,59 @@ function navigateToChannel(guildId: string, channelId: string) {
     window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-function onPointerDownCapture(e: PointerEvent) {
-    if (!settings.store.enabledJump) return;
-    const target = e.target as HTMLElement | null;
-    if (!target || !isVoicePopoutTarget(target)) return;
+function onVoiceSelect(payload: any) {
+    if (!settings.store.jumpOnPopoutClick || !pendingJump) return;
+    if (Date.now() - pendingJump.at > 1200) {
+        pendingJump = null;
+        return;
+    }
 
-    const info = resolveChannelFromFiber(target);
+    const targetChannelId = String(payload?.channelId ?? "");
+    if (!targetChannelId || targetChannelId !== pendingJump.channelId) return;
+
+    const prevVoiceId = SelectedChannelStore?.getVoiceChannelId?.();
+    if (prevVoiceId && prevVoiceId !== targetChannelId) {
+        // Restore previous voice channel if Discord tried to switch into the clicked one
+        try {
+            FluxDispatcher?.dispatch?.({
+                type: "RTC_CONNECTION_STATE",
+                state: "DISCONNECTED"
+            });
+        } catch {}
+    }
+
+    goToChannel(pendingJump.guildId, pendingJump.channelId);
+    pendingJump = null;
+}
+
+function onCaptureClick(e: MouseEvent) {
+    if (!settings.store.jumpOnPopoutClick) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || !isPopoutClick(target)) return;
+
+    const info = findChannelIds(target);
     if (!info) return;
 
-    const currentVoiceId = SelectedChannelStore?.getVoiceChannelId?.();
-    if (currentVoiceId === info.channelId) return;
-
-    blockedChannelId = info.channelId;
-    lastBlockedAt = Date.now();
-
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-
-    navigateToChannel(info.guildId, info.channelId);
-}
-
-function swallowFollowup(e: Event) {
-    if (!settings.store.enabledJump || !blockedChannelId) return;
-    if (Date.now() - lastBlockedAt > 900) {
-        blockedChannelId = null;
-        return;
-    }
-    const target = e.target as HTMLElement | null;
-    if (target && isVoicePopoutTarget(target)) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-    }
-}
-
-function onVoiceSelectDispatch(payload: any) {
-    if (!settings.store.enabledJump || !blockedChannelId) return;
-    if (Date.now() - lastBlockedAt > 900) {
-        blockedChannelId = null;
-        return;
-    }
-    if (payload?.channelId && String(payload.channelId) === blockedChannelId) {
-        blockedChannelId = null;
-    }
+    pendingJump = { ...info, at: Date.now() };
+    goToChannel(info.guildId, info.channelId);
 }
 
 export default definePlugin({
     name: "VoiceJumpOnly",
-    description: "Single-click on voice popout jumps to the server/channel without joining voice",
+    description: "Click a voice channel in the popout to view it without joining",
     authors: [{ name: "joji", id: 0n }],
     settings,
     start() {
-        document.addEventListener("pointerdown", onPointerDownCapture, true);
-        document.addEventListener("mousedown", swallowFollowup, true);
-        document.addEventListener("click", swallowFollowup, true);
+        document.addEventListener("click", onCaptureClick, true);
         try {
-            FluxDispatcher?.subscribe?.("RTC_CONNECTION_STATE", onVoiceSelectDispatch);
+            FluxDispatcher?.subscribe?.("VOICE_CHANNEL_SELECT", onVoiceSelect);
         } catch {}
     },
     stop() {
-        document.removeEventListener("pointerdown", onPointerDownCapture, true);
-        document.removeEventListener("mousedown", swallowFollowup, true);
-        document.removeEventListener("click", swallowFollowup, true);
+        document.removeEventListener("click", onCaptureClick, true);
         try {
-            FluxDispatcher?.unsubscribe?.("RTC_CONNECTION_STATE", onVoiceSelectDispatch);
+            FluxDispatcher?.unsubscribe?.("VOICE_CHANNEL_SELECT", onVoiceSelect);
         } catch {}
-        blockedChannelId = null;
+        pendingJump = null;
     }
 });
