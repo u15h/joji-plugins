@@ -179,6 +179,15 @@ export default definePlugin({
     userProfileBadge: ContributorBadge,
 
     async start() {
+
+// joji-custom-badge
+addProfileBadge({
+    description: "joji-plugins",
+    image: "https://YOUR_DIRECT_IMAGE_URL.png",
+    position: BadgePosition.START,
+    shouldShow: ({ userId }) => userId === "YOUR_USER_ID",
+    props: { style: { borderRadius: "50%", transform: "scale(0.9)" } }
+});
         await loadBadges();
 
         clearInterval(intervalId);
