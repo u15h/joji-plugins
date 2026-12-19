@@ -1,6 +1,5 @@
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { DataStore } from "@api/index";
-import { showNotice } from "@api/Notices";
 import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
 import { Menu, UserStore } from "@webpack/common";
@@ -31,11 +30,7 @@ async function saveState() {
 }
 
 function notify(message: string) {
-    try {
-        showNotice(message, "Dismiss", () => {});
-    } catch {
-        console.info("[FollowUser]", message);
-    }
+    console.info("[FollowUser]", message);
 }
 
 function getCurrentUserId(): string | undefined {
