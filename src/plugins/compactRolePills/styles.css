@@ -1,0 +1,11 @@
+.compact-role-pills [class*="rolePill"],
+.compact-role-pills [class*="role_"] {
+    padding: 1px 6px !important;
+    font-size: 11px !important;
+    line-height: 1.2 !important;
+    border-radius: 999px !important;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
