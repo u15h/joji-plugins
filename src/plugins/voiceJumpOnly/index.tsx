@@ -4,72 +4,83 @@ import { findByPropsLazy } from "@webpack";
 const NavigationRouter = findByPropsLazy("transitionTo", "transitionToGuild");
 const ChannelStore = findByPropsLazy("getChannel", "getDMFromUserId");
 const SelectedChannelStore = findByPropsLazy("getVoiceChannelId");
+const ChannelActions = findByPropsLazy("selectVoiceChannel", "selectChannel");
 
-function extractIdsFromElement(el: HTMLElement | null): { guildId?: string; channelId?: string; } {
+let lastBlockedAt = 0;
+let pendingChannelId: string | null = null;
+
+function findChannelFromDom(el: HTMLElement | null): { guildId: string; channelId: string; } | null {
     let cur: HTMLElement | null = el;
-    for (let i = 0; i < 8 && cur; i++) {
+    for (let i = 0; i < 10 && cur; i++) {
         const fiberKey = Object.keys(cur).find(k => k.startsWith("__reactFiber$") || k.startsWith("__reactProps$"));
         if (fiberKey) {
-            const val = (cur as any)[fiberKey];
-            const channel = val?.channel ?? val?.memoizedProps?.channel ?? val?.return?.memoizedProps?.channel;
-            if (channel?.id) {
-                return { guildId: channel.guild_id ?? "@me", channelId: channel.id };
+            let fiber: any = (cur as any)[fiberKey];
+            for (let depth = 0; depth < 12 && fiber; depth++) {
+                const props = fiber.memoizedProps ?? fiber.pendingProps ?? fiber;
+                const ch = props?.channel ?? props?.voiceChannel;
+                if (ch?.id) {
+                    return { guildId: ch.guild_id ?? "@me", channelId: String(ch.id) };
+                }
+                const cid = props?.channelId ?? props?.voiceChannelId;
+                if (cid) {
+                    const resolved = ChannelStore?.getChannel?.(cid);
+                    return { guildId: resolved?.guild_id ?? "@me", channelId: String(cid) };
+                }
+                fiber = fiber.return;
             }
-            const channelId = val?.channelId ?? val?.memoizedProps?.channelId;
-            if (channelId) {
-                const ch = ChannelStore?.getChannel?.(channelId);
-                return { guildId: ch?.guild_id ?? "@me", channelId };
-            }
-        }
-
-        const dataChannel = cur.getAttribute?.("data-channel-id");
-        if (dataChannel) {
-            const ch = ChannelStore?.getChannel?.(dataChannel);
-            return { guildId: ch?.guild_id ?? "@me", channelId: dataChannel };
         }
         cur = cur.parentElement;
     }
-    return {};
+    return null;
 }
 
-function isInVoicePopout(target: HTMLElement): boolean {
+function isVoicePopoutClick(target: HTMLElement): boolean {
+    if (target.closest('button[aria-label*="Join" i], button[aria-label*="Disconnect" i], [class*="joinButton"]')) {
+        return false;
+    }
     return Boolean(
         target.closest(
-            '[class*="popout"], [class*="tooltip"], [class*="voicePopout"], [class*="VoicePopout"], [class*="voiceStates"]'
+            '[class*="popout"], [class*="tooltip"], [class*="voicePopout"], [class*="VoicePopout"], [class*="voiceStates"], [class*="rtcConnection"]'
         )
     );
 }
 
-function onClickCapture(e: MouseEvent) {
+function onPointerDownCapture(e: PointerEvent) {
     const target = e.target as HTMLElement | null;
-    if (!target) return;
+    if (!target || !isVoicePopoutClick(target)) return;
 
-    // Leave explicit join/disconnect/mute buttons alone
-    if (target.closest('button[aria-label*="Join" i], button[aria-label*="Disconnect" i], [class*="joinButton"]')) {
-        return;
-    }
+    const info = findChannelFromDom(target);
+    if (!info) return;
 
-    // Check if click is inside the "In Voice Chat" popout/row
-    const textContainer = target.closest('[class*="voiceChannel"], [class*="channelName"], [class*="guildName"], [role="menuitem"], [role="button"]') as HTMLElement | null;
-    if (!textContainer && !isInVoicePopout(target)) return;
-
-    const { guildId, channelId } = extractIdsFromElement(textContainer || target);
-    if (!channelId) return;
-
-    // Only intercept if it's NOT already the active voice channel we're trying to leave
     const currentVoiceId = SelectedChannelStore?.getVoiceChannelId?.();
-    if (currentVoiceId === channelId) return;
+    if (currentVoiceId === info.channelId) return;
+
+    pendingChannelId = info.channelId;
+    lastBlockedAt = Date.now();
 
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
 
-    const path = `/channels/${guildId || "@me"}/${channelId}`;
+    const path = `/channels/${info.guildId}/${info.channelId}`;
     if (typeof NavigationRouter?.transitionTo === "function") {
         NavigationRouter.transitionTo(path);
-    } else {
-        window.history.pushState({}, "", path);
-        window.dispatchEvent(new PopStateEvent("popstate"));
+    } else if (typeof ChannelActions?.selectChannel === "function") {
+        ChannelActions.selectChannel({ guildId: info.guildId, channelId: info.channelId });
+    }
+}
+
+function swallowFollowupEvent(e: Event) {
+    if (!pendingChannelId) return;
+    if (Date.now() - lastBlockedAt > 800) {
+        pendingChannelId = null;
+        return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target && isVoicePopoutClick(target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
     }
 }
 
@@ -77,10 +88,24 @@ export default definePlugin({
     name: "VoiceJumpOnly",
     description: "Single-click on voice popout jumps to the server/channel without joining voice",
     authors: [{ name: "joji", id: 0n }],
+    patches: [
+        {
+            find: "selectVoiceChannel(",
+            replacement: {
+                match: /(selectVoiceChannel\s*\([^)]*\)\s*\{)/,
+                replace: "$1 if (arguments[0] && arguments[0] === window.__jojiBlockVoiceChannel && Date.now() - (window.__jojiBlockVoiceAt || 0) < 900) return false;"
+            }
+        }
+    ],
     start() {
-        document.addEventListener("click", onClickCapture, true);
+        document.addEventListener("pointerdown", onPointerDownCapture, true);
+        document.addEventListener("mousedown", swallowFollowupEvent, true);
+        document.addEventListener("click", swallowFollowupEvent, true);
     },
     stop() {
-        document.removeEventListener("click", onClickCapture, true);
+        document.removeEventListener("pointerdown", onPointerDownCapture, true);
+        document.removeEventListener("mousedown", swallowFollowupEvent, true);
+        document.removeEventListener("click", swallowFollowupEvent, true);
+        pendingChannelId = null;
     }
 });
