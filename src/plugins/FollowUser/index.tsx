@@ -3,9 +3,10 @@ import { DataStore } from "@api/index";
 import { showNotice } from "@api/Notices";
 import definePlugin from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { ChannelActions, Menu } from "@webpack/common";
+import { Menu } from "@webpack/common";
 
 const VoiceStateStore = findByPropsLazy("getVoiceStatesForChannel", "getVoiceStateForUser");
+const ChannelActions = findByPropsLazy("selectVoiceChannel", "selectChannel");
 const STORAGE_KEY = "FollowUser_followedIds";
 
 let followedIds = new Set<string>();
@@ -48,7 +49,7 @@ function jumpToUserVoice(userId: string) {
             notify("User is not in a voice channel.");
             return;
         }
-        ChannelActions.selectVoiceChannel(channelId);
+        ChannelActions?.selectVoiceChannel?.(channelId);
     } catch {
         notify("Could not jump to voice channel.");
     }
@@ -103,7 +104,7 @@ export default definePlugin({
                 if (!followedIds.has(vs.userId)) continue;
                 const prev = lastChannelByUser.get(vs.userId) ?? null;
                 if (vs.channelId && vs.channelId !== prev) {
-                    notify(`Followed user moved to a voice channel.`);
+                    notify("Followed user moved to a voice channel.");
                 }
                 lastChannelByUser.set(vs.userId, vs.channelId);
             }
