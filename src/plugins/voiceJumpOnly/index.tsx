@@ -57,6 +57,8 @@ function onPointerDownCapture(e: PointerEvent) {
 
     pendingChannelId = info.channelId;
     lastBlockedAt = Date.now();
+    (window as any).__jojiBlockVoiceChannel = info.channelId;
+    (window as any).__jojiBlockVoiceAt = lastBlockedAt;
 
     e.preventDefault();
     e.stopPropagation();
