@@ -6,7 +6,7 @@ const settings = definePluginSettings({
     badgesJson: {
         type: OptionType.STRING,
         description: "JSON array of { userId, description, image }",
-        default: "[]"
+        default: '[{"userId":"123456789012345678","description":"Space Crew","image":"https://example.com/badge.png"}]'
     }
 });
 
