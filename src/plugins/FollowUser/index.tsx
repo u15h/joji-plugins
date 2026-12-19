@@ -1,10 +1,20 @@
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
+import { DataStore } from "@api/index";
 import { showNotice } from "@api/Notices";
 import definePlugin from "@utils/types";
-import { findByPropsLazy } from "@webpack";
-import { Menu, RestAPI } from "@webpack/common";
+import { Menu } from "@webpack/common";
 
-const RelationshipStore = findByPropsLazy("getRelationships", "getRelationshipType");
+const STORAGE_KEY = "FollowUser_followedIds";
+let followedIds = new Set<string>();
+
+async function loadFollowed() {
+    const saved = await DataStore.get<string[]>(STORAGE_KEY);
+    if (Array.isArray(saved)) followedIds = new Set(saved);
+}
+
+async function saveFollowed() {
+    await DataStore.set(STORAGE_KEY, Array.from(followedIds));
+}
 
 function notify(message: string) {
     try {
@@ -14,44 +24,29 @@ function notify(message: string) {
     }
 }
 
-async function followUser(userId: string) {
-    try {
-        await RestAPI.put({
-            url: `/users/@me/relationships/${userId}`,
-            body: { type: 5 }
-        });
-        notify("Follow request sent.");
-    } catch (err: any) {
-        notify(`Follow failed (${err?.status ?? "unsupported"}).`);
-    }
-}
-
-async function unfollowUser(userId: string) {
-    try {
-        await RestAPI.del({ url: `/users/@me/relationships/${userId}` });
-        notify("Unfollowed user.");
-    } catch (err: any) {
-        notify(`Unfollow failed (${err?.status ?? "unsupported"}).`);
+async function toggleFollow(userId: string, username?: string) {
+    if (followedIds.has(userId)) {
+        followedIds.delete(userId);
+        await saveFollowed();
+        notify(`Unfollowed ${username ?? userId}.`);
+    } else {
+        followedIds.add(userId);
+        await saveFollowed();
+        notify(`Following ${username ?? userId} locally.`);
     }
 }
 
 const userContextPatch: NavContextMenuPatchCallback = (children, props) => {
-    const user = props?.user as { id?: string; bot?: boolean; } | undefined;
+    const user = props?.user as { id?: string; username?: string; bot?: boolean; } | undefined;
     if (!user?.id || user.bot || !Array.isArray(children)) return;
 
-    let isFollowing = false;
-    try {
-        isFollowing = RelationshipStore?.getRelationshipType?.(user.id) === 5;
-    } catch {
-        isFollowing = false;
-    }
-
+    const isFollowing = followedIds.has(user.id);
     const item = (
         <Menu.MenuGroup label="Follow">
             <Menu.MenuItem
                 id="vc-follow-user"
                 label={isFollowing ? "Unfollow User" : "Follow User"}
-                action={() => (isFollowing ? unfollowUser(user.id!) : followUser(user.id!))}
+                action={() => void toggleFollow(user.id!, user.username)}
             />
         </Menu.MenuGroup>
     );
@@ -66,9 +61,12 @@ const userContextPatch: NavContextMenuPatchCallback = (children, props) => {
 
 export default definePlugin({
     name: "FollowUser",
-    description: "Adds a Follow/Unfollow User option to the user context menu.",
+    description: "Locally follows/unfollows users from the user context menu.",
     authors: [{ name: "joji", id: 0n }],
     contextMenus: {
         "user-context": userContextPatch
+    },
+    async start() {
+        await loadFollowed();
     }
 });
