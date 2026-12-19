@@ -35,19 +35,33 @@ async function unfollowUser(userId: string) {
     }
 }
 
-const userContextPatch: NavContextMenuPatchCallback = (children, { user }: { user?: { id: string; bot?: boolean; }; }) => {
-    if (!user?.id || user.bot) return;
+const userContextPatch: NavContextMenuPatchCallback = (children, props) => {
+    const user = props?.user as { id?: string; bot?: boolean; } | undefined;
+    if (!user?.id || user.bot || !Array.isArray(children)) return;
 
-    const isFollowing = RelationshipStore.getRelationshipType?.(user.id) === 5;
-    children.push(
+    let isFollowing = false;
+    try {
+        isFollowing = RelationshipStore?.getRelationshipType?.(user.id) === 5;
+    } catch {
+        isFollowing = false;
+    }
+
+    const item = (
         <Menu.MenuGroup label="Follow">
             <Menu.MenuItem
                 id="vc-follow-user"
                 label={isFollowing ? "Unfollow User" : "Follow User"}
-                action={() => (isFollowing ? unfollowUser(user.id) : followUser(user.id))}
+                action={() => (isFollowing ? unfollowUser(user.id!) : followUser(user.id!))}
             />
         </Menu.MenuGroup>
     );
+
+    const targetIndex = children.findIndex(c => c?.props?.navId === "user-profile" || c?.key === "user-profile");
+    if (targetIndex !== -1 && Array.isArray(children[targetIndex]?.props?.children)) {
+        children[targetIndex].props.children.push(item);
+    } else {
+        children.push(item);
+    }
 };
 
 export default definePlugin({
