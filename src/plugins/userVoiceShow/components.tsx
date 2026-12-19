@@ -177,7 +177,13 @@ export const VoiceChannelIndicator = ErrorBoundary.wrap(({ userId, isProfile, is
             selectVoiceChannel(channelId);
         } else {
             const timeoutId = setTimeout(() => {
-                ChannelRouter.transitionToChannel(channelId);
+                try {
+                    if (typeof (ChannelRouter as any)?.transitionToChannel === "function") {
+                        (ChannelRouter as any).transitionToChannel(channelId);
+                    } else if (typeof (ChannelRouter as any)?.transitionTo === "function") {
+                        (ChannelRouter as any).transitionTo(`/channels/${channel?.guild_id ?? "@me"}/${channelId}`);
+                    }
+                } catch {}
                 clickTimers.delete(channelId);
             }, 250);
             clickTimers.set(channelId, timeoutId);
